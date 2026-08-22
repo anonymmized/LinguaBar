@@ -16,6 +16,74 @@ private let languages: [Language] = [
     Language(name: "Español", shortName: "ES", code: "es")
 ]
 
+private struct AppTheme: Equatable {
+    let id: String
+    let title: String
+    let accent: NSColor
+    let secondaryAccent: NSColor
+    let panelFill: NSColor
+    let fieldFill: NSColor
+    let stroke: NSColor
+
+    static let themes: [AppTheme] = [
+        AppTheme(
+            id: "nebula",
+            title: "Nebula",
+            accent: NSColor(hex: 0x4DDCFF),
+            secondaryAccent: NSColor(hex: 0xFF5F7A),
+            panelFill: NSColor(hex: 0x10151D).withAlphaComponent(0.84),
+            fieldFill: NSColor(hex: 0x1B2330).withAlphaComponent(0.72),
+            stroke: NSColor(hex: 0x405466).withAlphaComponent(0.9)
+        ),
+        AppTheme(
+            id: "aurora",
+            title: "Aurora",
+            accent: NSColor(hex: 0x2EF2A0),
+            secondaryAccent: NSColor(hex: 0x7AC7FF),
+            panelFill: NSColor(hex: 0x0E1917).withAlphaComponent(0.84),
+            fieldFill: NSColor(hex: 0x172824).withAlphaComponent(0.76),
+            stroke: NSColor(hex: 0x2B6B58).withAlphaComponent(0.9)
+        ),
+        AppTheme(
+            id: "ember",
+            title: "Ember",
+            accent: NSColor(hex: 0xFF6B5F),
+            secondaryAccent: NSColor(hex: 0xFFD166),
+            panelFill: NSColor(hex: 0x1B1212).withAlphaComponent(0.84),
+            fieldFill: NSColor(hex: 0x291C1A).withAlphaComponent(0.76),
+            stroke: NSColor(hex: 0x79403B).withAlphaComponent(0.9)
+        ),
+        AppTheme(
+            id: "mono",
+            title: "Mono",
+            accent: NSColor(hex: 0xF5F7FA),
+            secondaryAccent: NSColor(hex: 0xAAB3C2),
+            panelFill: NSColor(hex: 0x121417).withAlphaComponent(0.86),
+            fieldFill: NSColor(hex: 0x202327).withAlphaComponent(0.76),
+            stroke: NSColor(hex: 0x4A4D52).withAlphaComponent(0.9)
+        )
+    ]
+
+    static func resolve(_ id: String) -> AppTheme {
+        themes.first { $0.id == id } ?? themes[0]
+    }
+}
+
+private extension NSColor {
+    convenience init(hex: Int) {
+        self.init(
+            calibratedRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+}
+
+private extension Notification.Name {
+    static let linguaBarThemeDidChange = Notification.Name("linguaBarThemeDidChange")
+}
+
 private struct TranslationRecord: Codable, Equatable {
     let sourceCode: String
     let targetCode: String
@@ -43,6 +111,7 @@ private final class AppSettings {
         static let keepHistory = "keepHistory"
         static let sourceLanguageCode = "sourceLanguageCode"
         static let targetLanguageCode = "targetLanguageCode"
+        static let themeID = "themeID"
     }
 
     private let defaults = UserDefaults.standard
@@ -85,6 +154,15 @@ private final class AppSettings {
     var targetLanguageCode: String {
         get { defaults.string(forKey: Key.targetLanguageCode) ?? "ru" }
         set { defaults.set(newValue, forKey: Key.targetLanguageCode) }
+    }
+
+    var themeID: String {
+        get { defaults.string(forKey: Key.themeID) ?? "nebula" }
+        set { defaults.set(newValue, forKey: Key.themeID) }
+    }
+
+    var theme: AppTheme {
+        AppTheme.resolve(themeID)
     }
 
     private func value(for key: String, defaultValue: Bool) -> Bool {
@@ -515,6 +593,9 @@ private final class TranslatorWindowController: NSWindowController {
     private let pasteButton = NSButton(title: "Вставить", target: nil, action: nil)
     private let clearButton = NSButton(title: "Очистить", target: nil, action: nil)
     private let historyPopup = NSPopUpButton()
+    private let accentLine = NSView()
+    private var visualEffectView: NSVisualEffectView?
+    private var themeObserver: NSObjectProtocol?
     private var translateTask: Task<Void, Never>?
     private var keyMonitor: Any?
 
@@ -546,6 +627,13 @@ private final class TranslatorWindowController: NSWindowController {
 
         super.init(window: window)
         buildInterface()
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .linguaBarThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.applyTheme() }
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -578,6 +666,7 @@ private final class TranslatorWindowController: NSWindowController {
         if settings.pasteClipboardOnOpen, inputView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             pasteFromClipboardAndTranslate()
         }
+        applyTheme()
     }
 
     override func close() {
@@ -609,6 +698,7 @@ private final class TranslatorWindowController: NSWindowController {
         guard let contentView = window?.contentView else { return }
 
         let visualEffect = NSVisualEffectView()
+        visualEffectView = visualEffect
         visualEffect.material = .hudWindow
         visualEffect.blendingMode = .behindWindow
         visualEffect.state = .active
@@ -623,12 +713,19 @@ private final class TranslatorWindowController: NSWindowController {
         root.edgeInsets = NSEdgeInsets(top: 34, left: 12, bottom: 10, right: 12)
         root.translatesAutoresizingMaskIntoConstraints = false
         visualEffect.addSubview(root)
+        accentLine.wantsLayer = true
+        accentLine.translatesAutoresizingMaskIntoConstraints = false
+        visualEffect.addSubview(accentLine)
 
         NSLayoutConstraint.activate([
             visualEffect.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             visualEffect.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             visualEffect.topAnchor.constraint(equalTo: contentView.topAnchor),
             visualEffect.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            accentLine.leadingAnchor.constraint(equalTo: visualEffect.leadingAnchor, constant: 18),
+            accentLine.trailingAnchor.constraint(equalTo: visualEffect.trailingAnchor, constant: -18),
+            accentLine.topAnchor.constraint(equalTo: visualEffect.topAnchor, constant: 29),
+            accentLine.heightAnchor.constraint(equalToConstant: 2),
             root.leadingAnchor.constraint(equalTo: visualEffect.leadingAnchor),
             root.trailingAnchor.constraint(equalTo: visualEffect.trailingAnchor),
             root.topAnchor.constraint(equalTo: visualEffect.topAnchor),
@@ -673,7 +770,6 @@ private final class TranslatorWindowController: NSWindowController {
 
         configureButton(translateButton, action: #selector(translateNow))
         translateButton.keyEquivalent = "\r"
-        translateButton.bezelColor = NSColor.systemPink
         configureButton(copyButton, action: #selector(copyResult))
         configureButton(pasteButton, action: #selector(pasteFromClipboardAction))
         configureButton(clearButton, action: #selector(clearText))
@@ -698,6 +794,24 @@ private final class TranslatorWindowController: NSWindowController {
         ])
 
         populateHistoryPopup()
+        applyTheme()
+    }
+
+    private func applyTheme() {
+        let theme = settings.theme
+        visualEffectView?.layer?.backgroundColor = theme.panelFill.cgColor
+        visualEffectView?.layer?.borderWidth = 1
+        visualEffectView?.layer?.borderColor = theme.stroke.cgColor
+        accentLine.layer?.cornerRadius = 1
+        accentLine.layer?.backgroundColor = theme.accent.cgColor
+
+        [inputView, outputView].forEach {
+            $0.backgroundColor = theme.fieldFill
+            $0.insertionPointColor = theme.accent
+        }
+
+        translateButton.bezelColor = theme.secondaryAccent
+        statusLabel.textColor = theme.accent
     }
 
     private func installKeyMonitor() {
@@ -974,6 +1088,7 @@ private final class SettingsWindowController: NSWindowController {
     private let pasteClipboardButton = NSButton(checkboxWithTitle: "Подставлять буфер обмена при открытии", target: nil, action: nil)
     private let copyAfterTranslationButton = NSButton(checkboxWithTitle: "Копировать перевод автоматически", target: nil, action: nil)
     private let keepHistoryButton = NSButton(checkboxWithTitle: "Сохранять историю переводов", target: nil, action: nil)
+    private let themePopup = NSPopUpButton()
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -1045,6 +1160,7 @@ private final class SettingsWindowController: NSWindowController {
         ])
 
         let header = makeHeader()
+        let themeRow = makeThemeRow()
         let options = makeOptionsBox()
         let hotkey = makeInfoRow(title: "Горячая клавиша", value: "Command + Option + T")
         let service = makeInfoRow(title: "Сервис", value: "MyMemory + локальный словарь")
@@ -1075,6 +1191,7 @@ private final class SettingsWindowController: NSWindowController {
         footer.addArrangedSubview(quitButton)
 
         root.addArrangedSubview(header)
+        root.addArrangedSubview(themeRow)
         root.addArrangedSubview(options)
         root.addArrangedSubview(hotkey)
         root.addArrangedSubview(service)
@@ -1141,6 +1258,29 @@ private final class SettingsWindowController: NSWindowController {
         return stack
     }
 
+    private func makeThemeRow() -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+
+        let label = NSTextField(labelWithString: "Тема")
+        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+
+        themePopup.addItems(withTitles: AppTheme.themes.map(\.title))
+        themePopup.controlSize = .regular
+        themePopup.font = .systemFont(ofSize: 12, weight: .semibold)
+        themePopup.target = self
+        themePopup.action = #selector(settingsChanged)
+        themePopup.widthAnchor.constraint(equalToConstant: 180).isActive = true
+
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(NSView())
+        row.addArrangedSubview(themePopup)
+        return row
+    }
+
     private func makeInfoRow(title: String, value: String) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
@@ -1168,6 +1308,8 @@ private final class SettingsWindowController: NSWindowController {
         pasteClipboardButton.state = settings.pasteClipboardOnOpen ? .on : .off
         copyAfterTranslationButton.state = settings.copyAfterTranslation ? .on : .off
         keepHistoryButton.state = settings.keepHistory ? .on : .off
+        let themeIndex = AppTheme.themes.firstIndex { $0.id == settings.themeID } ?? 0
+        themePopup.selectItem(at: themeIndex)
     }
 
     @objc private func settingsChanged() {
@@ -1177,6 +1319,8 @@ private final class SettingsWindowController: NSWindowController {
         settings.pasteClipboardOnOpen = pasteClipboardButton.state == .on
         settings.copyAfterTranslation = copyAfterTranslationButton.state == .on
         settings.keepHistory = keepHistoryButton.state == .on
+        settings.themeID = AppTheme.themes[max(0, themePopup.indexOfSelectedItem)].id
+        NotificationCenter.default.post(name: .linguaBarThemeDidChange, object: nil)
     }
 
     @objc private func clearHistory() {
