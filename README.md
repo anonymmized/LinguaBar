@@ -33,6 +33,10 @@ LinguaBar is built for quick translation without opening a browser tab. It stays
 - Custom Finder, Spotlight, and menu bar icon
 - Compact blur/HUD interface
 - Auto-translation while typing
+- Translation history with quick restore
+- Clipboard paste workflow
+- Optional auto-copy after translation
+- Local translation cache to reduce repeat network calls
 - Language swap and copy action
 - Translation between Russian, English, French, Italian, and Spanish
 - MyMemory online translation with a small local phrasebook fallback
@@ -80,8 +84,16 @@ Press `Command + Option + T` to show or hide the translator window.
 Secondary click the menu bar icon to open the menu:
 
 - open or hide the translator
+- paste from clipboard and translate
 - open settings
+- clear translation history
 - quit LinguaBar completely
+
+Keyboard shortcuts inside the translator:
+
+- `Esc` or `Command + W`: close the translator panel
+- `Command + L`: focus the input field
+- `Command + K`: clear input and output
 
 ## Settings
 
@@ -90,6 +102,13 @@ LinguaBar includes a compact settings panel for:
 - showing the translator on launch
 - hiding the translator when another app is selected
 - automatic translation while typing
+- pasting clipboard text when the panel opens
+- copying translations automatically
+- saving local translation history
+
+## Privacy
+
+LinguaBar does not include analytics or tracking. Translation history and repeated-translation cache are stored locally with macOS `UserDefaults`. Online translation text is sent only to the configured translation endpoint when a network translation is needed.
 
 ## Project Structure
 

@@ -16,6 +16,20 @@ private let languages: [Language] = [
     Language(name: "Español", shortName: "ES", code: "es")
 ]
 
+private struct TranslationRecord: Codable, Equatable {
+    let sourceCode: String
+    let targetCode: String
+    let input: String
+    let output: String
+    let createdAt: Date
+
+    var title: String {
+        let compactInput = input.replacingOccurrences(of: "\n", with: " ")
+        let compactOutput = output.replacingOccurrences(of: "\n", with: " ")
+        return "\(sourceCode.uppercased()) → \(targetCode.uppercased())  \(compactInput) → \(compactOutput)"
+    }
+}
+
 @MainActor
 private final class AppSettings {
     static let shared = AppSettings()
@@ -24,6 +38,11 @@ private final class AppSettings {
         static let showOnLaunch = "showOnLaunch"
         static let autoHide = "autoHide"
         static let autoTranslate = "autoTranslate"
+        static let pasteClipboardOnOpen = "pasteClipboardOnOpen"
+        static let copyAfterTranslation = "copyAfterTranslation"
+        static let keepHistory = "keepHistory"
+        static let sourceLanguageCode = "sourceLanguageCode"
+        static let targetLanguageCode = "targetLanguageCode"
     }
 
     private let defaults = UserDefaults.standard
@@ -43,8 +62,81 @@ private final class AppSettings {
         set { defaults.set(newValue, forKey: Key.autoTranslate) }
     }
 
+    var pasteClipboardOnOpen: Bool {
+        get { value(for: Key.pasteClipboardOnOpen, defaultValue: false) }
+        set { defaults.set(newValue, forKey: Key.pasteClipboardOnOpen) }
+    }
+
+    var copyAfterTranslation: Bool {
+        get { value(for: Key.copyAfterTranslation, defaultValue: false) }
+        set { defaults.set(newValue, forKey: Key.copyAfterTranslation) }
+    }
+
+    var keepHistory: Bool {
+        get { value(for: Key.keepHistory, defaultValue: true) }
+        set { defaults.set(newValue, forKey: Key.keepHistory) }
+    }
+
+    var sourceLanguageCode: String {
+        get { defaults.string(forKey: Key.sourceLanguageCode) ?? "en" }
+        set { defaults.set(newValue, forKey: Key.sourceLanguageCode) }
+    }
+
+    var targetLanguageCode: String {
+        get { defaults.string(forKey: Key.targetLanguageCode) ?? "ru" }
+        set { defaults.set(newValue, forKey: Key.targetLanguageCode) }
+    }
+
     private func value(for key: String, defaultValue: Bool) -> Bool {
         defaults.object(forKey: key) == nil ? defaultValue : defaults.bool(forKey: key)
+    }
+}
+
+@MainActor
+private final class TranslationHistoryStore {
+    static let shared = TranslationHistoryStore()
+
+    private let defaults = UserDefaults.standard
+    private let key = "translationHistory"
+    private(set) var records: [TranslationRecord] = []
+
+    private init() {
+        load()
+    }
+
+    func add(_ record: TranslationRecord) {
+        let duplicate = records.first {
+            $0.sourceCode == record.sourceCode &&
+            $0.targetCode == record.targetCode &&
+            $0.input == record.input &&
+            $0.output == record.output
+        }
+
+        if duplicate != nil {
+            records.removeAll { $0 == duplicate }
+        }
+
+        records.insert(record, at: 0)
+        records = Array(records.prefix(20))
+        save()
+    }
+
+    func clear() {
+        records.removeAll()
+        defaults.removeObject(forKey: key)
+    }
+
+    private func load() {
+        guard let data = defaults.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([TranslationRecord].self, from: data)
+        else { return }
+
+        records = decoded
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        defaults.set(data, forKey: key)
     }
 }
 
@@ -53,10 +145,12 @@ private final class TranslationService: @unchecked Sendable {
         case emptyText
         case invalidURL
         case noResult
+        case serviceRejected(String)
     }
 
     private let session: URLSession
     private let fallback = LocalPhrasebook()
+    private let cache = TranslationCache.shared
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -69,6 +163,10 @@ private final class TranslationService: @unchecked Sendable {
 
         if let local = fallback.translate(trimmed, from: source.code, to: target.code) {
             return local
+        }
+
+        if let cached = await cache.value(for: trimmed, source: source.code, target: target.code) {
+            return cached
         }
 
         var components = URLComponents(string: "https://api.mymemory.translated.net/get")
@@ -84,8 +182,12 @@ private final class TranslationService: @unchecked Sendable {
 
         let (data, _) = try await session.data(for: request)
         let decoded = try JSONDecoder().decode(MyMemoryResponse.self, from: data)
+        if let status = decoded.responseStatus, status >= 400 {
+            throw TranslationError.serviceRejected(decoded.responseDetails ?? "Translation service rejected the request")
+        }
         let result = decoded.responseData.translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { throw TranslationError.noResult }
+        await cache.set(result, for: trimmed, source: source.code, target: target.code)
         return result
     }
 }
@@ -96,6 +198,38 @@ private struct MyMemoryResponse: Decodable {
     }
 
     let responseData: ResponseData
+    let responseStatus: Int?
+    let responseDetails: String?
+}
+
+private actor TranslationCache {
+    static let shared = TranslationCache()
+
+    private let defaults = UserDefaults.standard
+    private let key = "translationCache"
+    private var storage: [String: String] = [:]
+
+    private init() {
+        storage = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    func value(for text: String, source: String, target: String) -> String? {
+        storage[cacheKey(text: text, source: source, target: target)]
+    }
+
+    func set(_ value: String, for text: String, source: String, target: String) {
+        storage[cacheKey(text: text, source: source, target: target)] = value
+
+        if storage.count > 200 {
+            storage = Dictionary(storage.prefix(160).map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        defaults.set(storage, forKey: key)
+    }
+
+    private func cacheKey(text: String, source: String, target: String) -> String {
+        "\(source)|\(target)|\(text.lowercased())"
+    }
 }
 
 private final class LocalPhrasebook: Sendable {
@@ -263,7 +397,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let visibilityTitle = windowController?.window?.isVisible == true ? "Скрыть переводчик" : "Открыть переводчик"
         menu.addItem(NSMenuItem(title: visibilityTitle, action: #selector(toggleTranslatorFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Вставить из буфера и перевести", action: #selector(showWithClipboard), keyEquivalent: "v"))
         menu.addItem(NSMenuItem(title: "Настройки...", action: #selector(showSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "О LinguaBar", action: #selector(showAbout), keyEquivalent: ""))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Очистить историю", action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Выйти из LinguaBar", action: #selector(quit), keyEquivalent: "q"))
         menu.items.forEach { $0.target = self }
@@ -290,6 +428,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.show(relativeTo: button.window)
     }
 
+    @objc private func showWithClipboard() {
+        showTranslator()
+        windowController?.pasteFromClipboardAndTranslate()
+    }
+
     @objc private func hideTranslator() {
         windowController?.close()
     }
@@ -300,6 +443,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         settingsWindowController?.show()
+    }
+
+    @objc private func clearHistory() {
+        TranslationHistoryStore.shared.clear()
+        windowController?.reloadHistory()
+    }
+
+    @objc private func showAbout() {
+        let alert = NSAlert()
+        alert.messageText = "LinguaBar"
+        alert.informativeText = "Version 1.0\nA compact macOS menu bar translator.\n\nNo analytics. History and cache stay local."
+        alert.icon = NSImage(named: "LinguaBar") ?? makeMenuBarLogo()
+        alert.addButton(withTitle: "Готово")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     @objc private func quit() {
@@ -354,12 +512,16 @@ private final class TranslatorWindowController: NSWindowController {
     private let translateButton = NSButton(title: "Перевести", target: nil, action: nil)
     private let swapButton = NSButton(title: "⇄", target: nil, action: nil)
     private let copyButton = NSButton(title: "Скопировать", target: nil, action: nil)
+    private let pasteButton = NSButton(title: "Вставить", target: nil, action: nil)
+    private let clearButton = NSButton(title: "Очистить", target: nil, action: nil)
+    private let historyPopup = NSPopUpButton()
     private var translateTask: Task<Void, Never>?
+    private var keyMonitor: Any?
 
     init(translator: TranslationService, settings: AppSettings) {
         self.translator = translator
         self.settings = settings
-        let contentSize = NSSize(width: 390, height: 246)
+        let contentSize = NSSize(width: 430, height: 304)
         let window = NSPanel(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -380,6 +542,7 @@ private final class TranslatorWindowController: NSWindowController {
         window.minSize = contentSize
         window.maxSize = contentSize
         window.standardWindowButton(.zoomButton)?.isEnabled = false
+        window.standardWindowButton(.miniaturizeButton)?.isEnabled = false
 
         super.init(window: window)
         buildInterface()
@@ -406,10 +569,40 @@ private final class TranslatorWindowController: NSWindowController {
         }
 
         showWindow(nil)
+        installKeyMonitor()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
         inputView.window?.makeFirstResponder(inputView)
+
+        if settings.pasteClipboardOnOpen, inputView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pasteFromClipboardAndTranslate()
+        }
+    }
+
+    override func close() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        super.close()
+    }
+
+    func pasteFromClipboardAndTranslate() {
+        guard let clipboardText = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !clipboardText.isEmpty
+        else {
+            statusLabel.stringValue = "Буфер пуст"
+            return
+        }
+
+        inputView.string = clipboardText
+        startTranslation()
+    }
+
+    func reloadHistory() {
+        populateHistoryPopup()
     }
 
     private func buildInterface() {
@@ -447,8 +640,8 @@ private final class TranslatorWindowController: NSWindowController {
         toolbar.spacing = 8
         toolbar.alignment = .centerY
 
-        configureLanguagePopup(sourcePopup, selectedIndex: 1)
-        configureLanguagePopup(targetPopup, selectedIndex: 0)
+        configureLanguagePopup(sourcePopup, selectedCode: settings.sourceLanguageCode)
+        configureLanguagePopup(targetPopup, selectedCode: settings.targetLanguageCode)
         configureButton(swapButton, action: #selector(swapLanguages))
         swapButton.bezelStyle = .circular
         swapButton.toolTip = "Поменять языки"
@@ -459,8 +652,9 @@ private final class TranslatorWindowController: NSWindowController {
         toolbar.addArrangedSubview(NSView())
 
         root.addArrangedSubview(toolbar)
-        root.addArrangedSubview(makeScrollView(for: inputView, placeholder: "Введите текст", height: 66))
-        root.addArrangedSubview(makeScrollView(for: outputView, placeholder: "Перевод", height: 66))
+        root.addArrangedSubview(makeHistoryRow())
+        root.addArrangedSubview(makeScrollView(for: inputView, placeholder: "Введите текст", height: 72))
+        root.addArrangedSubview(makeScrollView(for: outputView, placeholder: "Перевод", height: 72))
 
         inputView.font = .systemFont(ofSize: 14, weight: .regular)
         inputView.delegate = self
@@ -481,25 +675,86 @@ private final class TranslatorWindowController: NSWindowController {
         translateButton.keyEquivalent = "\r"
         translateButton.bezelColor = NSColor.systemPink
         configureButton(copyButton, action: #selector(copyResult))
+        configureButton(pasteButton, action: #selector(pasteFromClipboardAction))
+        configureButton(clearButton, action: #selector(clearText))
 
         footer.addArrangedSubview(statusLabel)
         footer.addArrangedSubview(NSView())
+        footer.addArrangedSubview(clearButton)
+        footer.addArrangedSubview(pasteButton)
         footer.addArrangedSubview(copyButton)
         footer.addArrangedSubview(translateButton)
         root.addArrangedSubview(footer)
 
         NSLayoutConstraint.activate([
-            sourcePopup.widthAnchor.constraint(equalToConstant: 116),
-            targetPopup.widthAnchor.constraint(equalToConstant: 116),
+            sourcePopup.widthAnchor.constraint(equalToConstant: 122),
+            targetPopup.widthAnchor.constraint(equalToConstant: 122),
             swapButton.widthAnchor.constraint(equalToConstant: 26),
             swapButton.heightAnchor.constraint(equalToConstant: 26),
-            translateButton.widthAnchor.constraint(equalToConstant: 96),
-            copyButton.widthAnchor.constraint(equalToConstant: 102)
+            translateButton.widthAnchor.constraint(equalToConstant: 92),
+            copyButton.widthAnchor.constraint(equalToConstant: 96),
+            pasteButton.widthAnchor.constraint(equalToConstant: 82),
+            clearButton.widthAnchor.constraint(equalToConstant: 76)
         ])
+
+        populateHistoryPopup()
     }
 
-    private func configureLanguagePopup(_ popup: NSPopUpButton, selectedIndex: Int) {
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+
+            if event.keyCode == UInt16(kVK_Escape) {
+                self.close()
+                return nil
+            }
+
+            let isCommand = event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command)
+            guard isCommand else { return event }
+
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "w":
+                self.close()
+                return nil
+            case "l":
+                self.inputView.window?.makeFirstResponder(self.inputView)
+                return nil
+            case "k":
+                self.clearText()
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    private func makeHistoryRow() -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+
+        let label = NSTextField(labelWithString: "История")
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+
+        historyPopup.controlSize = .small
+        historyPopup.font = .systemFont(ofSize: 11, weight: .medium)
+        historyPopup.target = self
+        historyPopup.action = #selector(historySelected)
+
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(historyPopup)
+
+        historyPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 320).isActive = true
+        return row
+    }
+
+    private func configureLanguagePopup(_ popup: NSPopUpButton, selectedCode: String) {
         popup.addItems(withTitles: languages.map { "\($0.shortName)  \($0.name)" })
+        let selectedIndex = languages.firstIndex { $0.code == selectedCode } ?? 0
         popup.selectItem(at: selectedIndex)
         popup.controlSize = .regular
         popup.font = .systemFont(ofSize: 12, weight: .medium)
@@ -540,7 +795,31 @@ private final class TranslatorWindowController: NSWindowController {
         return scrollView
     }
 
+    private func populateHistoryPopup() {
+        historyPopup.removeAllItems()
+
+        let records = TranslationHistoryStore.shared.records
+        if records.isEmpty {
+            historyPopup.addItem(withTitle: "Нет сохраненных переводов")
+            historyPopup.isEnabled = false
+            return
+        }
+
+        historyPopup.isEnabled = true
+        historyPopup.addItem(withTitle: "Последние переводы")
+        historyPopup.menu?.addItem(.separator())
+
+        for record in records {
+            historyPopup.addItem(withTitle: String(record.title.prefix(72)))
+            historyPopup.lastItem?.representedObject = record
+        }
+
+        historyPopup.selectItem(at: 0)
+    }
+
     @objc private func languageChanged() {
+        settings.sourceLanguageCode = languages[sourcePopup.indexOfSelectedItem].code
+        settings.targetLanguageCode = languages[targetPopup.indexOfSelectedItem].code
         scheduleTranslation()
     }
 
@@ -548,6 +827,8 @@ private final class TranslatorWindowController: NSWindowController {
         let sourceIndex = sourcePopup.indexOfSelectedItem
         sourcePopup.selectItem(at: targetPopup.indexOfSelectedItem)
         targetPopup.selectItem(at: sourceIndex)
+        settings.sourceLanguageCode = languages[sourcePopup.indexOfSelectedItem].code
+        settings.targetLanguageCode = languages[targetPopup.indexOfSelectedItem].code
 
         let oldInput = inputView.string
         inputView.string = outputView.string
@@ -567,6 +848,33 @@ private final class TranslatorWindowController: NSWindowController {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(result, forType: .string)
         statusLabel.stringValue = "Скопировано"
+    }
+
+    @objc private func pasteFromClipboardAction() {
+        pasteFromClipboardAndTranslate()
+    }
+
+    @objc private func clearText() {
+        translateTask?.cancel()
+        inputView.string = ""
+        outputView.string = ""
+        statusLabel.stringValue = "Очищено"
+        inputView.window?.makeFirstResponder(inputView)
+    }
+
+    @objc private func historySelected() {
+        guard let record = historyPopup.selectedItem?.representedObject as? TranslationRecord else { return }
+
+        if let sourceIndex = languages.firstIndex(where: { $0.code == record.sourceCode }) {
+            sourcePopup.selectItem(at: sourceIndex)
+        }
+        if let targetIndex = languages.firstIndex(where: { $0.code == record.targetCode }) {
+            targetPopup.selectItem(at: targetIndex)
+        }
+
+        inputView.string = record.input
+        outputView.string = record.output
+        statusLabel.stringValue = "Из истории"
     }
 
     private func scheduleTranslation() {
@@ -600,13 +908,25 @@ private final class TranslatorWindowController: NSWindowController {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     self?.outputView.string = result
-                    self?.statusLabel.stringValue = "Готово"
+                    self?.statusLabel.stringValue = self?.settings.copyAfterTranslation == true ? "Готово • скопировано" : "Готово"
                     self?.translateButton.isEnabled = true
+                    self?.storeTranslation(input: text, output: result, source: source, target: target)
+
+                    if self?.settings.copyAfterTranslation == true {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(result, forType: .string)
+                    }
                 }
             } catch TranslationService.TranslationError.emptyText {
                 await MainActor.run {
                     self?.outputView.string = ""
                     self?.statusLabel.stringValue = "Введите текст"
+                    self?.translateButton.isEnabled = true
+                }
+            } catch TranslationService.TranslationError.serviceRejected(let message) {
+                await MainActor.run {
+                    self?.outputView.string = ""
+                    self?.statusLabel.stringValue = String(message.prefix(44))
                     self?.translateButton.isEnabled = true
                 }
             } catch {
@@ -617,6 +937,25 @@ private final class TranslatorWindowController: NSWindowController {
                 }
             }
         }
+    }
+
+    private func storeTranslation(input: String, output: String, source: Language, target: Language) {
+        guard settings.keepHistory else { return }
+
+        let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedInput.isEmpty, !trimmedOutput.isEmpty else { return }
+
+        TranslationHistoryStore.shared.add(
+            TranslationRecord(
+                sourceCode: source.code,
+                targetCode: target.code,
+                input: trimmedInput,
+                output: trimmedOutput,
+                createdAt: Date()
+            )
+        )
+        populateHistoryPopup()
     }
 }
 
@@ -632,11 +971,14 @@ private final class SettingsWindowController: NSWindowController {
     private let showOnLaunchButton = NSButton(checkboxWithTitle: "Показывать окно при запуске", target: nil, action: nil)
     private let autoHideButton = NSButton(checkboxWithTitle: "Скрывать при переходе в другое приложение", target: nil, action: nil)
     private let autoTranslateButton = NSButton(checkboxWithTitle: "Переводить автоматически", target: nil, action: nil)
+    private let pasteClipboardButton = NSButton(checkboxWithTitle: "Подставлять буфер обмена при открытии", target: nil, action: nil)
+    private let copyAfterTranslationButton = NSButton(checkboxWithTitle: "Копировать перевод автоматически", target: nil, action: nil)
+    private let keepHistoryButton = NSButton(checkboxWithTitle: "Сохранять историю переводов", target: nil, action: nil)
 
     init(settings: AppSettings) {
         self.settings = settings
 
-        let contentSize = NSSize(width: 390, height: 300)
+        let contentSize = NSSize(width: 440, height: 420)
         let window = NSPanel(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -706,6 +1048,7 @@ private final class SettingsWindowController: NSWindowController {
         let options = makeOptionsBox()
         let hotkey = makeInfoRow(title: "Горячая клавиша", value: "Command + Option + T")
         let service = makeInfoRow(title: "Сервис", value: "MyMemory + локальный словарь")
+        let privacy = makeInfoRow(title: "История", value: "локально в UserDefaults")
 
         let footer = NSStackView()
         footer.orientation = .horizontal
@@ -721,14 +1064,21 @@ private final class SettingsWindowController: NSWindowController {
         quitButton.controlSize = .regular
         quitButton.font = .systemFont(ofSize: 12, weight: .semibold)
 
+        let clearHistoryButton = NSButton(title: "Очистить историю", target: self, action: #selector(clearHistory))
+        clearHistoryButton.bezelStyle = .rounded
+        clearHistoryButton.controlSize = .regular
+        clearHistoryButton.font = .systemFont(ofSize: 12, weight: .semibold)
+
         footer.addArrangedSubview(versionLabel)
         footer.addArrangedSubview(NSView())
+        footer.addArrangedSubview(clearHistoryButton)
         footer.addArrangedSubview(quitButton)
 
         root.addArrangedSubview(header)
         root.addArrangedSubview(options)
         root.addArrangedSubview(hotkey)
         root.addArrangedSubview(service)
+        root.addArrangedSubview(privacy)
         root.addArrangedSubview(NSView())
         root.addArrangedSubview(footer)
     }
@@ -774,7 +1124,14 @@ private final class SettingsWindowController: NSWindowController {
         stack.layer?.cornerRadius = 10
         stack.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.42).cgColor
 
-        [showOnLaunchButton, autoHideButton, autoTranslateButton].forEach {
+        [
+            showOnLaunchButton,
+            autoHideButton,
+            autoTranslateButton,
+            pasteClipboardButton,
+            copyAfterTranslationButton,
+            keepHistoryButton
+        ].forEach {
             $0.target = self
             $0.action = #selector(settingsChanged)
             $0.font = .systemFont(ofSize: 12, weight: .medium)
@@ -808,12 +1165,22 @@ private final class SettingsWindowController: NSWindowController {
         showOnLaunchButton.state = settings.showOnLaunch ? .on : .off
         autoHideButton.state = settings.autoHide ? .on : .off
         autoTranslateButton.state = settings.autoTranslate ? .on : .off
+        pasteClipboardButton.state = settings.pasteClipboardOnOpen ? .on : .off
+        copyAfterTranslationButton.state = settings.copyAfterTranslation ? .on : .off
+        keepHistoryButton.state = settings.keepHistory ? .on : .off
     }
 
     @objc private func settingsChanged() {
         settings.showOnLaunch = showOnLaunchButton.state == .on
         settings.autoHide = autoHideButton.state == .on
         settings.autoTranslate = autoTranslateButton.state == .on
+        settings.pasteClipboardOnOpen = pasteClipboardButton.state == .on
+        settings.copyAfterTranslation = copyAfterTranslationButton.state == .on
+        settings.keepHistory = keepHistoryButton.state == .on
+    }
+
+    @objc private func clearHistory() {
+        TranslationHistoryStore.shared.clear()
     }
 
     @objc private func quitApp() {
