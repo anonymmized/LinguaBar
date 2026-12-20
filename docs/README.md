@@ -49,7 +49,7 @@ Available actions:
 
 ## Translator Panel
 
-The panel opens below the menu bar icon at 360 × 250 points. The wide preset is 436 × 314. Pin it to keep it visible while working in another app. Click the speaker to play or stop the result.
+The panel opens below the menu bar icon at 344 × 224 points. The wide preset is 436 × 314. Pin it to keep it visible while working in another app. Click the speaker to play or stop the result.
 
 For Russian pairs, the predominant alphabet selects the direction when typing or pasting. Disable this in settings for mixed-language text. For screenshots, copy an image, open LinguaBar and press `⌘⇧V`. With automatic translation enabled, recognized text may be sent to MyMemory. Turn off automatic translation before scanning sensitive images.
 

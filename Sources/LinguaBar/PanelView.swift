@@ -30,9 +30,9 @@ struct PanelView: View {
         Group {
             if model.settings { preferences } else { translator }
         }
-        .padding(12)
+        .padding(model.settings ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(dark ? Color(white: 0.115) : Color(white: 0.995))
+        .background(surface)
         .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.primary.opacity(0.14)))
         .tint(accent)
@@ -51,6 +51,10 @@ struct PanelView: View {
         .buttonStyle(.plain).help(hint).accessibilityLabel(hint)
     }
 
+    private var surface: Color {
+        dark ? Color(red: 0.095, green: 0.102, blue: 0.13) : Color(white: 0.997)
+    }
+
     private func language(_ selected: Language, from: Bool) -> some View {
         Menu {
             ForEach(languages, id: \.code) { language in
@@ -60,40 +64,45 @@ struct PanelView: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Text(selected.name).fontWeight(.semibold)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 7).frame(height: 27)
-            .background(.primary.opacity(0.06), in: Capsule())
+            Text(selected.name)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .menuStyle(.borderlessButton).fixedSize()
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.horizontal, 7).frame(height: 25)
+        .background(accent.opacity(0.11), in: Capsule())
+        .accessibilityLabel(from ? "Язык оригинала" : "Язык перевода")
     }
 
-    private var translator: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 3) {
+    private var history: some View {
+        Menu {
+            if model.history.isEmpty { Text("История пуста") }
+            else {
+                ForEach(model.history, id: \.createdAt) { item in
+                    Button(String(item.title.prefix(65))) { model.restore(item) }
+                }
+                Divider()
+                Button("Очистить историю", action: model.clearHistory)
+            }
+        } label: {
+            Image(systemName: "clock.arrow.circlepath")
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .frame(width: 26, height: 26).help("История").accessibilityLabel("История")
+    }
+
+    private var sourcePane: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 2) {
                 language(model.source, from: true)
-                icon("arrow.left.arrow.right", "Поменять языки · ⌘R", active: true, action: model.swap)
-                language(model.target, from: false)
-                Spacer(minLength: 0)
-                Menu {
-                    if model.history.isEmpty { Text("История пуста") }
-                    else {
-                        ForEach(model.history, id: \.createdAt) { item in
-                            Button(String(item.title.prefix(65))) { model.restore(item) }
-                        }
-                        Divider()
-                        Button("Очистить историю", action: model.clearHistory)
-                    }
-                } label: {
-                    Image(systemName: "clock.arrow.circlepath").frame(width: 24, height: 26)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("История")
+                Spacer()
+                icon("doc.on.clipboard", "Вставить и перевести", action: model.paste)
+                icon("text.viewfinder", "Распознать изображение из буфера · ⌘⇧V", action: model.scanClipboard)
+                Divider().frame(height: 13).padding(.horizontal, 4)
+                history
                 icon(model.pinned ? "pin.fill" : "pin", "Закрепить поверх окон", active: model.pinned) { model.pinned.toggle() }
                 icon("gearshape", "Настройки · ⌘,") { model.settings = true }
             }
-            Divider()
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: 2) {
                 ZStack(alignment: .topLeading) {
                     if model.input.isEmpty {
                         Text("Введите текст…").foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false)
@@ -101,45 +110,76 @@ struct PanelView: View {
                     TextEditor(text: Binding(get: { model.input }, set: { model.edit($0) }))
                         .scrollContentBackground(.hidden).focused($focused)
                         .onAppear { focused = true }
-                }.font(.system(size: CGFloat(size)))
+                }.font(.system(size: CGFloat(size), design: .rounded))
                 if !model.input.isEmpty {
-                    icon("xmark.circle.fill", "Очистить · ⌘K") { model.edit(""); focused = true }
+                    icon("xmark", "Очистить · ⌘K") { model.edit(""); focused = true }
                 }
-            }.padding(.leading, 3)
-            HStack(alignment: .top, spacing: 2) {
-                ScrollView {
-                    Text(model.output.isEmpty ? (model.busy ? "Перевожу…" : "Перевод") : model.output)
-                        .font(.system(size: CGFloat(size), weight: .medium))
-                        .foregroundStyle(model.output.isEmpty ? Color.secondary : Color.primary)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }.id(model.output)
+            }
+        }
+        .padding(.horizontal, 13).padding(.top, 12).padding(.bottom, 15)
+        .frame(maxHeight: .infinity)
+    }
+
+    private var primaryAction: some View {
+        let ready = !model.output.isEmpty
+        let disabled = model.busy || model.input.isEmpty
+        return Button {
+            if ready { model.copy() } else { model.translate() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: model.copied ? "checkmark" : (ready ? "doc.on.doc" : "arrow.right"))
+                Text(model.copied ? "Скопировано" : (ready ? "Копировать" : "Перевести"))
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .padding(.horizontal, 10).frame(height: 26)
+            .foregroundStyle(disabled ? Color.secondary : (dark ? surface : Color.white))
+            .background(disabled ? Color.primary.opacity(0.06) : accent, in: Capsule())
+        }.buttonStyle(.plain).disabled(disabled).help("Перевести или скопировать · ⌘↩")
+    }
+
+    private var resultPane: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 4) {
+                language(model.target, from: false)
+                Spacer()
                 if !model.output.isEmpty {
                     icon("speaker.wave.2", "Озвучить или остановить", action: model.speak)
                 }
+                primaryAction
             }
-            .padding(10).frame(maxHeight: .infinity)
-            .background(accent.opacity(0.105), in: RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 6) {
-                Button(action: model.paste) { Label("Вставить", systemImage: "doc.on.clipboard") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Вставить из буфера и перевести")
-                icon("text.viewfinder", "Распознать текст на изображении из буфера · ⌘⇧V", action: model.scanClipboard)
-                Spacer(minLength: 0)
-                if !model.error.isEmpty {
-                    Text(model.error).font(.caption).foregroundStyle(.red).lineLimit(2).help(model.error)
-                } else if model.copied {
-                    Image(systemName: "checkmark").foregroundStyle(accent)
-                }
-                Button {
-                    if model.output.isEmpty { model.translate() } else { model.copy() }
-                } label: {
-                    HStack(spacing: 7) {
-                        Text(model.copied ? "Скопировано" : (model.output.isEmpty ? "Перевести" : "Копировать")).fontWeight(.semibold)
-                        Text("⌘↩").opacity(0.7)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !model.error.isEmpty {
+                        Text(model.error).font(.caption).foregroundStyle(.red)
                     }
-                    .padding(.horizontal, 11).frame(height: 28)
-                    .foregroundStyle(dark ? Color.black : Color.white).background(accent, in: Capsule())
-                }.buttonStyle(.plain).disabled(model.busy || model.input.isEmpty)
-            }.font(.system(size: 12)).padding(.leading, 7)
+                    if model.error.isEmpty || !model.output.isEmpty {
+                        Text(model.output.isEmpty ? (model.busy ? "Обработка…" : "Перевод") : model.output)
+                            .font(.system(size: CGFloat(size), weight: .medium, design: .rounded))
+                            .foregroundStyle(model.output.isEmpty ? Color.secondary : Color.primary)
+                            .textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.id(model.output).padding(.horizontal, 5)
+        }
+        .padding(.horizontal, 13).padding(.top, 16).padding(.bottom, 10)
+        .frame(maxHeight: .infinity)
+        .background(LinearGradient(colors: [accent.opacity(0.115), accent.opacity(0.045)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    private var translator: some View {
+        VStack(spacing: 0) {
+            sourcePane
+            resultPane
+        }
+        .overlay {
+            ZStack {
+                Divider()
+                icon("arrow.up.arrow.down", "Поменять языки · ⌘R", active: true, action: model.swap)
+                    .padding(2).background(surface, in: Circle())
+                    .overlay(Circle().strokeBorder(accent.opacity(0.28)))
+                    .shadow(color: .black.opacity(0.09), radius: 3, y: 1)
+            }
         }
     }
 
@@ -155,7 +195,7 @@ struct PanelView: View {
                 Text("Авто").tag("system")
                 Text("Светлое").tag("light")
                 Text("Тёмное").tag("dark")
-            }.pickerStyle(.segmented).tint(.blue)
+            }.pickerStyle(.segmented).labelsHidden()
             HStack {
                 Text("Акцент")
                 Spacer()

@@ -1,56 +1,47 @@
 <p align="center">
-  <img src="README.assets/icon.png" width="128" alt="LinguaBar icon">
+  <img src="README.assets/icon.png" width="82" alt="">
 </p>
 
 <h1 align="center">LinguaBar</h1>
+<p align="center">Translate text and screenshots from the macOS menu bar.<br>
+<kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>T</kbd> to open from any app.</p>
 
 <p align="center">
-  Compact macOS menu bar translator.
+  <img src="README.assets/panel.png" width="344" alt="Russian to English in dark mode">
+  <img src="README.assets/light.png" width="344" alt="French to Spanish in light mode">
 </p>
 
-<p align="center">
-  <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B-111111?style=for-the-badge&logo=apple&logoColor=white">
-  <img alt="Swift" src="https://img.shields.io/badge/Swift-6-FA7343?style=for-the-badge&logo=swift&logoColor=white">
-  <img alt="AppKit" src="https://img.shields.io/badge/AppKit-native-4DDCFF?style=for-the-badge">
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-2C2D31?style=for-the-badge">
-</p>
+## Quick start
 
-<p align="center">
-  <img src="README.assets/panel.png" width="360" alt="LinguaBar preview">
-</p>
+Requires macOS 13 or later and a Swift 6 toolchain to build.
 
-## What It Does
+```sh
+git clone https://github.com/anonymmized/LinguaBar.git
+cd LinguaBar
+./scripts/install_app.sh
+```
 
-LinguaBar lives in the macOS menu bar and opens a compact translator panel with themes, history, clipboard actions, and fast keyboard controls.
+The installer builds, signs and replaces `/Applications/LinguaBar.app`, then launches it. Look for the speech bubble in the menu bar. LinguaBar stays out of the Dock.
 
-## Highlights
+## Translate without switching windows
 
-- `Command + Option + T` to show or hide
-- English, Russian, French, Italian, and Spanish
-- System, light and dark modes with four accents: Nebula, Aurora, Ember, Mono
-- On-device screenshot recognition with `⌘⇧V`, spoken translations and a pin button
-- Automatic direction switching for Russian pairs
-- Translation history and local cache
-- Clipboard paste, clear, copy, and optional auto-copy
-- Finder and Spotlight app icon support
-- No analytics
+| Shortcut | Action |
+| --- | --- |
+| `⌥⌘T` | Show or hide the translator |
+| `⌘⇧V` | Read a screenshot from the clipboard |
+| `⌘R` | Swap languages |
+| `⌘↩` | Translate or copy the result |
+| `⌘K` | Clear both fields |
+| `⌘,` | Open settings |
 
-## Install
+**Screenshots.** Press `⌃⇧⌘4` and select a region. Open LinguaBar and press `⌘⇧V` to recognize the text on your Mac.
 
-<p>
-  <img src="README.assets/install-card.svg" alt="Install LinguaBar command">
-</p>
+**Languages.** Choose English, Russian, Spanish, Italian or French. With Russian in the pair, LinguaBar can switch direction based on the alphabet. Click the speaker to hear the result.
 
-Then open it from Spotlight, Finder, or:
+**Appearance.** Pin the panel above other windows or switch to wide mode for longer passages. Choose a light, dark or system appearance, four accent colors and text sizes from 13 to 22 points.
 
-<p>
-  <img src="README.assets/open-card.svg" alt="Open LinguaBar from Applications">
-</p>
+## Privacy
 
-## Documentation
+The phrasebook, history, cache and image recognition run locally. Online translations send text to MyMemory, including recognized text when automatic translation is enabled. Disable automatic translation before scanning sensitive content.
 
-Full usage, settings, shortcuts, privacy, and build notes are in [docs/README.md](docs/README.md).
-
-## License
-
-MIT
+[Usage and build guide](docs/README.md) · [MIT license](LICENSE)

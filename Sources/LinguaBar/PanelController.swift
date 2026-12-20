@@ -65,8 +65,8 @@ final class PanelController {
         guard let screen = anchor?.screen ?? NSScreen.main else { return }
         let area = screen.visibleFrame
         let wide = UserDefaults.standard.bool(forKey: "widePanel")
-        let width: CGFloat = wide ? 436 : 360
-        let height: CGFloat = model.settings ? 390 : (wide ? 314 : 250)
+        let width: CGFloat = wide ? 436 : 344
+        let height: CGFloat = model.settings ? 390 : (wide ? 314 : 224)
         let midpoint = anchor?.frame.midX ?? area.maxX
         let center = (area.minX + 40...area.maxX).contains(midpoint) ? midpoint : area.maxX
         let x = min(max(area.minX + 8, center - width / 2), area.maxX - width - 8)
