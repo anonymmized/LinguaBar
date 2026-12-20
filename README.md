@@ -5,7 +5,7 @@
 <h1 align="center">LinguaBar</h1>
 
 <p align="center">
-  Futuristic macOS menu bar translator.
+  Compact macOS menu bar translator.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="README.assets/preview.svg" alt="LinguaBar preview">
+  <img src="README.assets/panel.png" width="360" alt="LinguaBar preview">
 </p>
 
 ## What It Does
@@ -27,7 +27,9 @@ LinguaBar lives in the macOS menu bar and opens a compact translator panel with 
 
 - `Command + Option + T` to show or hide
 - English, Russian, French, Italian, and Spanish
-- Futuristic themes: Nebula, Aurora, Ember, Mono
+- System, light and dark modes with four accents: Nebula, Aurora, Ember, Mono
+- On-device screenshot recognition with `⌘⇧V`, spoken translations and a pin button
+- Automatic direction switching for Russian pairs
 - Translation history and local cache
 - Clipboard paste, clear, copy, and optional auto-copy
 - Finder and Spotlight app icon support

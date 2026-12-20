@@ -1,6 +1,6 @@
 # LinguaBar Documentation
 
-LinguaBar is a native AppKit translator for macOS. It is built as a small menu bar utility: no Dock icon, fast keyboard access, and a compact floating panel.
+LinguaBar is a native SwiftUI and AppKit translator for macOS. It is built as a small menu bar utility: no Dock icon, fast keyboard access, and a compact floating panel.
 
 ## Installation
 
@@ -28,6 +28,10 @@ If Spotlight does not find the app immediately:
 - `Esc`: close the translator panel
 - `Command + W`: close the translator panel
 - `Command + L`: focus input
+- `Command + Return`: translate or copy the completed translation
+- `Command + Shift + V`: recognize a clipboard image locally using Vision
+- `Command + R`: swap languages
+- `Command + ,`: toggle settings
 - `Command + K`: clear input and output
 
 ## Menu Bar Actions
@@ -44,6 +48,10 @@ Available actions:
 - quit LinguaBar
 
 ## Translator Panel
+
+The panel opens below the menu bar icon at 360 × 250 points. The wide preset is 436 × 314. Pin it to keep it visible while working in another app. Click the speaker to play or stop the result.
+
+For Russian pairs, the predominant alphabet selects the direction when typing or pasting. Disable this in settings for mixed-language text. For screenshots, copy an image, open LinguaBar and press `⌘⇧V`. With automatic translation enabled, recognized text may be sent to MyMemory. Turn off automatic translation before scanning sensitive images.
 
 The panel includes:
 
@@ -64,7 +72,7 @@ Supported languages:
 
 ## Themes
 
-LinguaBar includes four visual themes:
+LinguaBar includes four accent palettes:
 
 - Nebula
 - Aurora
@@ -75,7 +83,7 @@ The selected theme is saved locally and applies to the translator panel immediat
 
 ## Settings
 
-Open settings from the secondary-click menu.
+Use the gear or the secondary-click menu. Choose system, light or dark appearance, an accent, panel width and a text size from 13 to 22 points.
 
 Available settings:
 
@@ -101,7 +109,7 @@ Local data:
 
 Network behavior:
 
-- the app sends text to the configured translation endpoint only when a network translation is needed
+- the app sends text to the MyMemory only when a network translation is needed
 - repeated translations may be served from the local cache
 - common phrases may be served from the local phrasebook
 
